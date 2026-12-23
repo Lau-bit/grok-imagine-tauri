@@ -1,3 +1,5 @@
+mod shared_style;
+
 use base64::{engine::general_purpose, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1647,7 +1649,9 @@ pub fn run() {
         })
         .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(shared_style::init())
         .invoke_handler(tauri::generate_handler![
+            shared_style::shared_style_pick,
             adjust_window_borderless_edges,
             api_key_delete,
             api_key_save,

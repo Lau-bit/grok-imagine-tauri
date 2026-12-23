@@ -4,7 +4,12 @@
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>Grok Imagine</title>
+  <!-- Before the first paint; see themes.js. -->
+  <script src="themes.js" data-prefix="grokimagine"
+    data-original="#080808 #101010 #171717 #2b2b2b #e6e6e6 #858585"
+    data-original-colours="#4fd8ff #18a9d4 #44cc88 #858585 #e6e6e6"></script>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="themes.css">
 </head>
 <body spellcheck="false">
 
@@ -25,7 +30,11 @@
   </div>
 
   <div class="settings-menu hidden" id="settings-menu">
-    <div class="settings-menu-title">Theme</div>
+    <details class="style-section">
+      <summary>Style</summary>
+      <div id="style-picker"></div>
+    </details>
+    <div class="settings-menu-title">Original look</div>
     <label class="theme-option">
       <input type="radio" name="theme" value="dark-gray" checked>
       <span>Dark gray</span>
