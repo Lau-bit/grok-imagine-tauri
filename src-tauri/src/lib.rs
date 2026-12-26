@@ -1471,6 +1471,47 @@ fn window_bounds(window: &WebviewWindow) -> Result<WindowBounds, String> {
     })
 }
 
+/// Windows parks a minimized window at -32000,-32000 with a title-bar-sized rect.
+/// The blur/resize autosave runs right after a minimize and sees that rect; it is
+/// never a real placement.
+const PARKED_COORDINATE: i32 = -30_000;
+
+fn is_parked_position(x: i32, y: i32) -> bool {
+    x <= PARKED_COORDINATE || y <= PARKED_COORDINATE
+}
+
+/// Asks Windows directly: tauri's `is_minimized()` is cached and can be stale after
+/// an external restore, and a desktop without a taskbar parks minimized windows
+/// somewhere other than -32000.
+#[cfg(target_os = "windows")]
+fn is_minimized_now(window: &WebviewWindow) -> bool {
+    window.hwnd().is_ok_and(|hwnd| unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(hwnd.0 as _) != 0
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_minimized_now(window: &WebviewWindow) -> bool {
+    window.is_minimized().unwrap_or(false)
+}
+
+/// True when enough of the saved rect overlaps one monitor to be seen and grabbed.
+/// `monitors` are physical (x, y, width, height).
+fn is_reachable(bounds: &WindowState, monitors: &[(i32, i32, u32, u32)]) -> bool {
+    const MIN_VISIBLE: i64 = 40;
+    if is_parked_position(bounds.x, bounds.y) {
+        return false;
+    }
+    let overlap = |a: i32, a_len: u32, b: i32, b_len: u32| {
+        let end = (i64::from(a) + i64::from(a_len)).min(i64::from(b) + i64::from(b_len));
+        end - i64::from(a.max(b))
+    };
+    monitors.iter().any(|&(x, y, width, height)| {
+        overlap(bounds.x, bounds.width, x, width) >= MIN_VISIBLE
+            && overlap(bounds.y, bounds.height, y, height) >= MIN_VISIBLE
+    })
+}
+
 fn restored_inner_size(window: &WebviewWindow, bounds: &WindowState) -> (u32, u32) {
     if bounds.size_kind.as_deref() == Some(WINDOW_SIZE_KIND_INNER) {
         return (bounds.width, bounds.height);
@@ -1521,6 +1562,23 @@ fn set_window_bounds(
     if bounds.width == 0 || bounds.height == 0 {
         return Ok(());
     }
+    // A placement nobody can see looks like an app that never launched: keep the
+    // default one instead. If the monitor list is unreadable, only the parked
+    // position is rejected.
+    let monitors: Vec<_> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| {
+            let (position, size) = (monitor.position(), monitor.size());
+            (position.x, position.y, size.width, size.height)
+        })
+        .collect();
+    if is_parked_position(bounds.x, bounds.y)
+        || (!monitors.is_empty() && !is_reachable(bounds, &monitors))
+    {
+        return Ok(());
+    }
     let adjusted;
     let bounds = if expand_edges {
         adjusted = expand_borderless_edges(bounds);
@@ -1554,6 +1612,9 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, String>
 #[tauri::command]
 fn save_window_state(app: AppHandle, window: WebviewWindow) -> Result<WindowBounds, String> {
     let bounds = window_bounds(&window)?;
+    if is_minimized_now(&window) || is_parked_position(bounds.x, bounds.y) {
+        return Ok(bounds);
+    }
     let mut settings = load_settings_inner(&app);
     let mut state = WindowState {
         x: bounds.x,
@@ -1685,4 +1746,39 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MONITORS: [(i32, i32, u32, u32); 3] = [
+        (0, 0, 3840, 2160),
+        (3840, 0, 1440, 2560),
+        (-1920, 509, 1920, 1080),
+    ];
+
+    fn at(x: i32, y: i32, width: u32, height: u32) -> WindowState {
+        WindowState { x, y, width, height, size_kind: None }
+    }
+
+    #[test]
+    fn minimized_rect_is_not_a_placement() {
+        assert!(is_parked_position(-32000, -32000));
+        assert!(!is_reachable(&at(-32000, -32000, 183, 25), &MONITORS));
+    }
+
+    #[test]
+    fn real_placements_on_every_monitor_are_kept() {
+        assert!(is_reachable(&at(100, 100, 1080, 780), &MONITORS));
+        assert!(is_reachable(&at(4000, 2000, 1080, 780), &MONITORS));
+        assert!(is_reachable(&at(-1900, 600, 1080, 780), &MONITORS));
+        assert!(is_reachable(&at(-2, -2, 3844, 2164), &MONITORS));
+    }
+
+    #[test]
+    fn a_placement_on_a_missing_monitor_is_rejected() {
+        assert!(!is_reachable(&at(-1900, 600, 1080, 780), &MONITORS[..1]));
+        assert!(!is_reachable(&at(100, 2150, 1080, 780), &MONITORS[..1]));
+    }
 }
