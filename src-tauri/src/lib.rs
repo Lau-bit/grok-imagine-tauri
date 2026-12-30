@@ -1,3 +1,4 @@
+mod settings_file;
 mod shared_style;
 
 use base64::{engine::general_purpose, Engine as _};
@@ -289,21 +290,7 @@ fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn load_settings_inner(app: &AppHandle) -> Settings {
-    settings_path(app)
-        .ok()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|data| serde_json::from_str::<Settings>(&data).ok())
-        .unwrap_or_default()
-}
-
-fn save_settings_inner(app: &AppHandle, settings: &Settings) -> Result<(), String> {
-    let path = settings_path(app)?;
-    if let Some(parent) = path.parent() {
-        ensure_dir(parent)?;
-    }
-    let data = serde_json::to_string_pretty(settings)
-        .map_err(|error| format!("Failed to serialize settings: {error}"))?;
-    fs::write(path, data).map_err(|error| format!("Failed to save settings: {error}"))
+    settings_path(app).map(|path| settings_file::load(&path)).unwrap_or_default()
 }
 
 fn ensure_dir(path: &Path) -> Result<(), String> {
@@ -1605,7 +1592,10 @@ fn load_settings(app: AppHandle) -> Settings {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
-    save_settings_inner(&app, &settings)?;
+    settings_file::update_from_page(&settings_path(&app)?, |on_disk: &mut Settings| {
+        *on_disk = settings.clone();
+        Ok(())
+    })?;
     Ok(settings)
 }
 
@@ -1615,7 +1605,6 @@ fn save_window_state(app: AppHandle, window: WebviewWindow) -> Result<WindowBoun
     if is_minimized_now(&window) || is_parked_position(bounds.x, bounds.y) {
         return Ok(bounds);
     }
-    let mut settings = load_settings_inner(&app);
     let mut state = WindowState {
         x: bounds.x,
         y: bounds.y,
@@ -1623,12 +1612,13 @@ fn save_window_state(app: AppHandle, window: WebviewWindow) -> Result<WindowBoun
         height: bounds.height,
         size_kind: Some(WINDOW_SIZE_KIND_INNER.to_string()),
     };
-    if settings.expand_borderless_edges {
-        state = shrink_borderless_edges(&state);
-    }
-    settings.window = Some(state);
-    save_settings_inner(&app, &settings)?;
-    Ok(bounds)
+    settings_file::update(&settings_path(&app)?, |settings: &mut Settings| {
+        if settings.expand_borderless_edges {
+            state = shrink_borderless_edges(&state);
+        }
+        settings.window = Some(state);
+        Ok(bounds)
+    })
 }
 
 #[tauri::command]
